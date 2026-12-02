@@ -13,6 +13,8 @@ import { copyStyle, pasteStyle } from "../automation/textStyle.ts";
 import { addTransitions, type TransitionKind } from "../automation/transitions.ts";
 import { textReveal, TEXT_REVEALS } from "../automation/textReveal.ts";
 import { createProjectBins } from "../automation/projectBins.ts";
+import { applyFxPreset } from "../automation/fxPresets.ts";
+import { findPremierePreset, premierePresetIndex } from "../automation/premierePresets.ts";
 import { insertSafeZone, SAFE_ZONES, toggleSafeZones } from "../graphics/safeZones.ts";
 import { applyTrackTemplate } from "../automation/trackTemplate.ts";
 import { GRAPHICS } from "../graphics/elements.ts";
@@ -140,6 +142,21 @@ export function buildCommands(): Command[] {
   add({ id: "snd-fades", title: "Фейды на звук", group: "Звук", keywords: "fade появление затухание", run: async () => `Фейды — клипов: ${(await fades(num("soundFadeIn", 0.5), num("soundFadeOut", 1))).clips}.` });
   add({ id: "snd-duck", title: "Приглушить музыку под голосом", group: "Звук", keywords: "ducking", run: async () => `Фраз: ${(await duckMusic(num("soundDuck", -12), num("soundDuckFade", 0.3))).voiceParts}.` });
 
+  // Пресеты Premiere (загруженные из .prfpset во вкладке «Пресеты»)
+  for (const pp of premierePresetIndex()) {
+    add({
+      id: pp.id,
+      title: `Пресет: ${pp.name.trim()}`,
+      group: pp.path.length ? `Пресеты Premiere › ${pp.path.join(" › ")}` : "Пресеты Premiere",
+      keywords: `prfpset ${pp.path.join(" ")} ${pp.kind === "audio" ? "звук" : "видео"}`,
+      run: async () => {
+        const pr = await findPremierePreset(pp.id);
+        if (!pr) return "Пресет не найден — обновите список во вкладке «Пресеты».";
+        const r = await applyFxPreset(pr);
+        return `«${pr.name}» — ${r.changed} клип. Отмена — Ctrl+Z.`;
+      },
+    });
+  }
   return cmds;
 }
 

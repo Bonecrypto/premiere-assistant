@@ -10,20 +10,29 @@ import { ppro } from "./timeline.ts";
  * затем ComponentParam.createSetValueAction. Анимированные (с ключами) параметры не сохраняются.
  */
 
-type Value =
+export type Value =
   | { t: "num"; v: number }
   | { t: "bool"; v: boolean }
   | { t: "str"; v: string }
   | { t: "point"; x: number; y: number }
   | { t: "color"; r: number; g: number; b: number; a: number };
 
-interface SavedParam {
+/** Ключ анимации: t — секунды от начала пресета, interp — тип интерполяции после ключа. */
+export interface SavedKey {
+  t: number;
+  v: Value;
+  interp: "bezier" | "linear" | "hold";
+}
+
+export interface SavedParam {
   i: number;
   name: string;
   value: Value;
+  /** Анимация (из пресетов Premiere): если есть — ставятся ключи вместо постоянного значения. */
+  keys?: SavedKey[];
 }
 
-interface SavedComponent {
+export interface SavedComponent {
   matchName: string;
   displayName: string;
   params: SavedParam[];
@@ -35,6 +44,10 @@ export interface FxPreset {
   kind: "video" | "audio";
   components: SavedComponent[];
   createdAt: number;
+  /** Длина пресета, с (для ключей: вход — от начала клипа, выход — от конца). */
+  span?: number;
+  /** «Anchor to Out Point» в Premiere — все ключи от конца клипа. */
+  anchorOut?: boolean;
 }
 
 const KEY = "fxPresets";
@@ -86,7 +99,14 @@ async function selection() {
   const sel = await sequence.getSelection();
   const items: any[] = (await sel?.getTrackItems()) ?? [];
   const isVideo = (it: any) => typeof it?.isAdjustmentLayer === "function" && typeof it?.createAddVideoTransitionAction === "function";
-  return { p, project, video: items.filter(isVideo), audio: items.filter((it) => !isVideo(it)) };
+  let frame = { w: 1920, h: 1080 };
+  try {
+    const fr = await sequence.getFrameSize?.();
+    if (fr?.width && fr?.height) frame = { w: fr.width, h: fr.height };
+  } catch {
+    /* размер кадра по умолчанию */
+  }
+  return { p, project, frame, video: items.filter(isVideo), audio: items.filter((it) => !isVideo(it)) };
 }
 
 /** Сохранить эффекты первого выделенного клипа. includeBuiltIn — вместе с Motion/Opacity (или Volume). */
@@ -152,7 +172,7 @@ async function componentsByMatch(item: any): Promise<Array<{ comp: any; match: s
 
 /** Применить пресет к выделенным клипам того же типа (видео/звук). */
 export async function applyFxPreset(preset: FxPreset): Promise<{ changed: number; skippedParams: number }> {
-  const { p, project, video, audio } = await selection();
+  const { p, project, frame, video, audio } = await selection();
   const items = preset.kind === "video" ? video : audio;
   if (items.length === 0) {
     throw new HostToolError(preset.kind === "video" ? "Выделите видеоклипы на таймлайне." : "Выделите аудиоклипы на таймлайне.");
@@ -186,6 +206,7 @@ export async function applyFxPreset(preset: FxPreset): Promise<{ changed: number
   // 2. Перенести значения параметров: для встроенных — в существующий экземпляр,
   //    для добавленных — в только что добавленный (после тех, что были раньше).
   const sets: Array<{ param: any; value: unknown }> = [];
+  const keyed: Array<{ param: any; keys: Array<{ sec: number; value: unknown; interp: SavedKey["interp"] }> }> = [];
   let skippedParams = 0;
   for (const item of items) {
     const comps = await componentsByMatch(item);
@@ -204,9 +225,23 @@ export async function applyFxPreset(preset: FxPreset): Promise<{ changed: number
         skippedParams += c.params.length;
         continue;
       }
+      const inS: number = (await item.getInPoint()).seconds;
+      const outS: number = (await item.getOutPoint()).seconds;
       for (const sp of c.params) {
         const prm = target.getParam(sp.i);
-        const value = fromValue(p, sp.value);
+        // Точки в пресетах Premiere — доли кадра; если параметр клипа в пикселях — перевести.
+        const px = sp.value.t === "point" && prm ? await inPixels(prm) : false;
+        const conv = (v: Value): Value => (px && v.t === "point" && Math.abs(v.x) <= 4 && Math.abs(v.y) <= 4 ? { t: "point", x: v.x * frame.w, y: v.y * frame.h } : v);
+        if (prm && sp.keys?.length) {
+          const times = keyTimes(sp.keys.map((k) => k.t), preset.span ?? 0, inS, outS, !!preset.anchorOut);
+          const keys = sp.keys
+            .map((k, j) => ({ sec: times[j], value: fromValue(p, conv(k.v)), interp: k.interp }))
+            .filter((k) => k.value !== null && k.sec >= inS - 0.001 && k.sec <= outS + 0.001);
+          if (keys.length) keyed.push({ param: prm, keys });
+          else skippedParams++;
+          continue;
+        }
+        const value = fromValue(p, conv(sp.value));
         if (!prm || prm.isTimeVarying?.() || value === null) {
           skippedParams++;
           continue;
@@ -227,5 +262,66 @@ export async function applyFxPreset(preset: FxPreset): Promise<{ changed: number
       }
     });
   }
+  // 3. Анимация: включить секундомер, поставить ключи и их тип (как в пресете).
+  if (keyed.length) {
+    const T = (s: number) => p.TickTime.createWithSeconds(s);
+    run(project, `Ассистент: анимация «${preset.name}»`, (c) => {
+      for (const k of keyed) {
+        if (!k.param.isTimeVarying?.()) c.addAction(k.param.createSetTimeVaryingAction(true));
+        for (const key of k.keys) {
+          const kf = k.param.createKeyframe(key.value);
+          kf.position = T(key.sec);
+          c.addAction(k.param.createAddKeyframeAction(kf));
+        }
+      }
+    });
+    const M = p.Constants?.InterpolationMode ?? {};
+    const mode = (i: SavedKey["interp"]) => (i === "linear" ? M.LINEAR : i === "hold" ? M.HOLD : M.BEZIER);
+    try {
+      run(project, `Ассистент: плавность «${preset.name}»`, (c) => {
+        for (const k of keyed)
+          for (const key of k.keys) {
+            const m = mode(key.interp);
+            if (typeof m === "number") c.addAction(k.param.createSetInterpolationAtKeyframeAction(T(key.sec), m, true));
+          }
+      });
+    } catch {
+      /* плавность — не критично */
+    }
+  }
   return { changed: items.length, skippedParams };
+}
+
+/** Значение точки у параметра — в пикселях (а не долях кадра)? */
+async function inPixels(prm: any): Promise<boolean> {
+  try {
+    const v: any = await prm.getStartValue();
+    const raw = v?.value ?? v;
+    const x = Array.isArray(raw) ? raw[0] : raw?.x;
+    const y = Array.isArray(raw) ? raw[1] : raw?.y;
+    return (typeof x === "number" && Math.abs(x) > 4) || (typeof y === "number" && Math.abs(y) > 4);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Где ставить ключи пресета на клипе: время ключа — от начала клипа (медиа-время inPoint).
+ * Если ключи пресета — две группы (вход и выход с паузой между ними), вторая группа ставится от конца клипа,
+ * чтобы «появление + исчезновение» работало на клипе любой длины. anchorOut — все от конца.
+ */
+export function keyTimes(ts: number[], span: number, inS: number, outS: number, anchorOut: boolean): number[] {
+  if (!ts.length) return [];
+  const end = Math.max(span, ...ts);
+  if (anchorOut) return ts.map((t) => outS - (end - t));
+  const sorted = [...ts].sort((a, b) => a - b);
+  let gapAt = -1;
+  let gap = 0;
+  for (let i = 1; i < sorted.length; i++)
+    if (sorted[i] - sorted[i - 1] > gap) {
+      gap = sorted[i] - sorted[i - 1];
+      gapAt = sorted[i];
+    }
+  const split = sorted.length >= 4 && gap > 0.4 * (sorted[sorted.length - 1] - sorted[0]) ? gapAt : Infinity;
+  return ts.map((t) => (t >= split ? outS - (end - t) : inS + t));
 }

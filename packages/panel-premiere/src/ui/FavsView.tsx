@@ -4,6 +4,7 @@ import { buildCommands, rememberCommand, searchCommands, type Command } from "..
 import { storageGet, storageSet } from "../env.ts";
 import { APP_ICONS } from "./appIcons.ts";
 import { FX_THUMBS } from "./fxThumbs.ts";
+import { PremierePresetsCard } from "./PremierePresetsCard.tsx";
 import { TextField } from "./TextField.tsx";
 import { useSize } from "./useSize.ts";
 
@@ -193,6 +194,8 @@ export function FavsView(props: { onOpenTab(tab: string): void }) {
             </div>
           )}
         </div>
+
+        <PremierePresetsCard run={(t, fn) => void run(t, fn)} />
 
         <div className="fav-head">
           <span className="act-section">Быстрые</span>
