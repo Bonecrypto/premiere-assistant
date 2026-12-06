@@ -264,7 +264,7 @@ export function AutoView() {
         </div>
 
         <div className="bento-row">
-          <BentoTile tone="green" icon="save" title="Старт проекта" sub="Папки и дорожки" onClick={() => setPage("bins")} />
+          <BentoTile tone="green" icon="save" title="Проект" sub="Папки, дорожки, порядок" onClick={() => setPage("bins")} />
           <BentoTile tone="pink" icon="palette" title="Покраска проекта" sub="Файлы в Project по категориям" onClick={() => setPage("project")} />
         </div>
         <div className="bento-row">

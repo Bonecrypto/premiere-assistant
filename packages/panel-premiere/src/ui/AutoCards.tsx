@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { applyBins, planBins, type BinPlan } from "../automation/bins.ts";
+import { applyTidy, planTidy, type TidyPlan } from "../automation/tidyProject.ts";
 import { addMarkers, clearMarkers, type MarkerMode } from "../automation/markers.ts";
 import { loadRules } from "../automation/rules.ts";
 import { addTransitions, TRANSITION_TITLE, type TransitionKind } from "../automation/transitions.ts";
@@ -272,25 +272,37 @@ export function MarkersCard({ bare }: { bare?: boolean } = {}) {
   );
 }
 
-/** Разложить файлы из корня проекта по папкам. */
+/** Упорядочить проект: слить папки-повторы, имена шаблона, файлы из корня — по папкам. */
 export function BinsCard({ bare }: { bare?: boolean } = {}) {
-  const [plan, setPlan] = useState<BinPlan | null>(null);
+  const [plan, setPlan] = useState<TidyPlan | null>(null);
   const [status, setStatus] = useState<Status>(null);
+  const nothing = plan && !plan.merges.length && !plan.renames.length && !plan.loose.length;
   return (
-    <Card bare={bare} icon="tasks" title="Разложить проект по папкам" subtitle="Файлы из корня — в папки шаблона (Footage, Audio, Graphics…)" status={status}>
+    <Card bare={bare} icon="tasks" title="Упорядочить проект" subtitle="Повторы папок — в одну, файлы из корня — по папкам" status={status}>
       {plan ? (
         <div className="plan">
-          {plan.byBin.length === 0 ? (
-            <div className="field-hint">В корне проекта нет файлов — всё уже разложено.</div>
-          ) : (
-            plan.byBin.map((b) => (
-              <div key={b.bin} className="plan-row">
-                <span className="plan-name">{b.bin}</span>
-                <div className="spacer" />
-                <span className="plan-count">{b.count} шт.</span>
-              </div>
-            ))
-          )}
+          {nothing ? <div className="field-hint">Всё уже в порядке: повторов нет, корень разобран.</div> : null}
+          {plan.merges.map((m) => (
+            <div key={`m-${m.path}`} className="plan-row">
+              <span className="plan-name">Слить «{m.path}»</span>
+              <div className="spacer" />
+              <span className="plan-count">{m.names.length} → 1</span>
+            </div>
+          ))}
+          {plan.renames.map((r) => (
+            <div key={`r-${r.from}`} className="plan-row">
+              <span className="plan-name">
+                {r.from} → {r.to}
+              </span>
+            </div>
+          ))}
+          {plan.loose.map((b) => (
+            <div key={`b-${b.bin}`} className="plan-row">
+              <span className="plan-name">Файлы → {b.bin}</span>
+              <div className="spacer" />
+              <span className="plan-count">{b.count} шт.</span>
+            </div>
+          ))}
           <div className="confirm-actions">
             <Button variant="secondary" className="confirm-btn" onClick={() => setPlan(null)}>
               Отмена
@@ -298,34 +310,37 @@ export function BinsCard({ bare }: { bare?: boolean } = {}) {
             <Button
               variant="primary"
               className="confirm-btn"
-              disabled={plan.byBin.length === 0}
+              disabled={!!nothing}
               onClick={() =>
                 guard(setStatus, async () => {
-                  const r = await applyBins(loadRules());
+                  const r = await applyTidy(loadRules());
                   setPlan(null);
-                  return `Готово: перенесено ${r.moved} в папки ${r.bins.join(", ")}. Отмена: Ctrl+Z (2 раза).`;
+                  return r;
                 })
               }
             >
-              Разложить
+              Упорядочить
             </Button>
           </div>
         </div>
       ) : (
         <>
-          <div className="field-hint auto-hint">Переносит только то, что лежит в корне проекта. Ваши папки не трогает.</div>
+          <div className="field-hint auto-hint">
+            Одинаковые папки («02 Аудио» ×13, «02 Аудио» и «02 Audio») сливаются в одну — содержимое переносится, пустые копии убираются. Файлы на диске не трогаются.
+          </div>
           <Button
             variant="primary"
             className="wide hero-btn"
             onClick={() =>
               guard(setStatus, async () => {
-                const r = await planBins(loadRules());
-                setPlan(r.plan);
-                return r.plan.moves.length ? `Найдено файлов в корне: ${r.plan.moves.length}.` : "В корне проекта нет файлов.";
+                const r = await planTidy(loadRules());
+                setPlan(r);
+                const dup = r.merges.reduce((n, m) => n + m.names.length - 1, 0);
+                return dup || r.loose.length || r.renames.length ? `Повторов папок: ${dup}, файлов в корне: ${r.loose.reduce((n, b) => n + b.count, 0)}.` : "Всё уже в порядке.";
               })
             }
           >
-            Посмотреть, что куда
+            Проверить проект
           </Button>
         </>
       )}

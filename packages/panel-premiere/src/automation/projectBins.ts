@@ -39,6 +39,40 @@ const OLD_RU_TEMPLATE = [
   "05 Архив",
 ];
 
+const RU_EN: Array<[RegExp, string]> = [
+  [/материалы|исходники/g, "footage"],
+  [/аудио|звук/g, "audio"],
+  [/графика/g, "graphics"],
+  [/секвенции/g, "sequences"],
+  [/архив/g, "archive"],
+  [/видео/g, "video"],
+  [/фото/g, "photo"],
+  [/музыка/g, "music"],
+  [/голос/g, "voice"],
+  [/титры/g, "titles"],
+];
+
+/** Ключ для сравнения папок: без регистра и лишних пробелов, русские имена шаблона = английские. */
+export function binKey(name: string): string {
+  let s = String(name ?? "");
+  try {
+    s = s.normalize("NFC");
+  } catch {
+    /* без normalize */
+  }
+  s = s.toLowerCase().replace(/\s+/g, " ").trim();
+  for (const [re, en] of RU_EN) s = s.replace(re, en);
+  return s;
+}
+
+/** Папка ли это: по типу элемента (TYPE_BIN), иначе — FolderItem.cast. */
+export function isFolder(p: any, it: any): boolean {
+  const t = it?.type;
+  const bin = p.ProjectItem?.TYPE_BIN;
+  if (typeof t === "number" && typeof bin === "number") return t === bin;
+  return !!p.FolderItem.cast(it);
+}
+
 const TPL_KEY = "binTemplate";
 const AUTO_KEY = "binAutoCreate";
 const DONE_KEY = "binAutoDone";
@@ -95,8 +129,9 @@ function run(project: any, title: string, fill: (c: any) => void): void {
 async function childFolders(p: any, folder: any): Promise<Map<string, any>> {
   const map = new Map<string, any>();
   for (const it of (await folder.getItems()) ?? []) {
-    const f = p.FolderItem.cast(it);
-    if (f) map.set(String(it.name ?? "").trim().toLowerCase(), f);
+    if (!isFolder(p, it)) continue;
+    const key = binKey(String(it.name ?? ""));
+    if (!map.has(key)) map.set(key, p.FolderItem.cast(it)); // повторы — берём первую, новую не создаём
   }
   return map;
 }
@@ -122,7 +157,7 @@ export async function ensureFolders(project: any, paths: string[]): Promise<{ fo
         const parent = folders.get(parts.slice(0, -1).join("/"));
         if (!parent) continue;
         if (!cache.has(parent)) cache.set(parent, await childFolders(p, parent));
-        const f = cache.get(parent)!.get(parts[parts.length - 1].toLowerCase());
+        const f = cache.get(parent)!.get(binKey(parts[parts.length - 1]));
         if (f) folders.set(path, f);
         else missing.push({ path, parent, name: parts[parts.length - 1] });
       }

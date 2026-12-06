@@ -13,6 +13,8 @@ import { copyStyle, pasteStyle } from "../automation/textStyle.ts";
 import { addTransitions, type TransitionKind } from "../automation/transitions.ts";
 import { textReveal, TEXT_REVEALS } from "../automation/textReveal.ts";
 import { createProjectBins } from "../automation/projectBins.ts";
+import { applyTidy } from "../automation/tidyProject.ts";
+import { loadRules } from "../automation/rules.ts";
 import { applyFxPreset } from "../automation/fxPresets.ts";
 import { findPremierePreset, premierePresetIndex } from "../automation/premierePresets.ts";
 import { insertSafeZone, SAFE_ZONES, toggleSafeZones } from "../graphics/safeZones.ts";
@@ -87,6 +89,7 @@ export function buildCommands(): Command[] {
   add({ id: "safe-show", title: "Показать оверлеи зон", group: "Оверлеи", keywords: "safe zone включить", run: () => toggleSafeZones(true) });
   add({ id: "proj-start", title: "Подготовить проект (папки + дорожки)", group: "Проект", keywords: "старт новый проект папки bins дорожки треки названия voice music sfx", run: async () => `${await createProjectBins()} ${(await applyTrackTemplate()).text}` });
   add({ id: "proj-tracks", title: "Назвать дорожки по шаблону", group: "Проект", keywords: "дорожки треки названия voice music sfx video graphics", run: async () => (await applyTrackTemplate()).text });
+  add({ id: "proj-tidy", title: "Упорядочить проект (повторы папок, файлы по папкам)", group: "Проект", keywords: "сортировать разложить порядок папки дубли повторы bins organize", run: () => applyTidy(loadRules()) });
   add({ id: "proj-bins", title: "Создать папки проекта", group: "Проект", keywords: "bins папки структура материалы аудио графика архив новый проект", run: () => createProjectBins() });
   add({ id: "create-adjust", title: "Положить Adjustment Layer", group: "Создать", keywords: "корректирующий слой", run: adjustmentLayer });
   add({ id: "create-adjust-tf", title: "Adjustment Layer + Transform (блюр 360)", group: "Создать", keywords: "корректирующий motion blur", run: adjustmentWithTransform });

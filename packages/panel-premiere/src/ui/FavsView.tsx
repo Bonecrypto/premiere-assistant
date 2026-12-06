@@ -64,6 +64,7 @@ function thumbFor(id: string): string | undefined {
     "snd-fades": "fade-purple",
     "snd-duck": "duck-pink",
     "proj-bins": "marker-orange",
+    "proj-tidy": "marker-orange",
     "proj-start": "marker-orange",
     "proj-tracks": "level-blue",
   };

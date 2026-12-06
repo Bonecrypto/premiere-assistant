@@ -2,7 +2,7 @@ import { HostToolError } from "../hostTools/types.ts";
 import { classify } from "./classify.ts";
 import type { ColorRules } from "./rules.ts";
 import { ppro } from "./timeline.ts";
-import { ensureFolders, templatePathFor } from "./projectBins.ts";
+import { ensureFolders, isFolder, templatePathFor } from "./projectBins.ts";
 
 /**
  * «Разложить проект по папкам»: файлы из корня проекта (то, что ещё не разложено) переносятся
@@ -54,7 +54,7 @@ export async function planBins(rules: ColorRules): Promise<{ project: any; root:
 
   const moves: BinPlan["moves"] = [];
   for (const item of items) {
-    if (p.FolderItem.cast(item)) continue; // папки не трогаем
+    if (isFolder(p, item)) continue; // папки не трогаем
     const clip = p.ClipProjectItem.cast(item);
     const name: string = item.name ?? "";
     let bin: string = binFor("other", BIN_NAMES.other);
